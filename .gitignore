@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Virtual env
+venv/
+.venv/
+.venv-macos/
+.venv-linux/
+.env/
+
+# PyInstaller
+build/
+dist/
+
+# Generated from assets/hwp_to_pdf_final.ico by scripts/make_icns.sh
+assets/*.icns
+
+# Fetched by scripts/fetch_rhwp.sh (platform-specific, ~10MB)
+vendor/rhwp/
+
+# Executables
+*.exe
+*.zip
+*.tar.gz
+release/
+
+# Runtime outputs
+logs/
+*.log
+hwp2pdf_log.csv
+hwp_to_pdf_log_safe.csv
+test/
+
+# Local tool settings, except the shared hooks that keep both machines in sync
+.claude/*
+!.claude/settings.json
+
+# Local AI conversation archives (may contain prompts and absolute paths)
+.ai-context/archive/
+.ai-context/staging/
+
+# OS
+.DS_Store
+Thumbs.db
