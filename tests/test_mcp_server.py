@@ -5,7 +5,6 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 from hwp2pdf import mcp_server
 
@@ -18,7 +17,7 @@ def _session(*messages):
     payload = "".join(json.dumps(m, ensure_ascii=False) + "\n" for m in messages).encode("utf-8")
     proc = subprocess.run(
         [sys.executable, "-m", "hwp2pdf.cli", "mcp"],
-        input=payload, capture_output=True, env=env, timeout=60,
+        input=payload, capture_output=True, env=env, timeout=60, check=False,
     )
     assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
     lines = proc.stdout.decode("ascii").splitlines()   # stdout stays pure ASCII JSON
@@ -85,12 +84,16 @@ def test_convert_is_local_keeps_existing_outputs_and_never_kills_hangul(tmp_path
     old.write_bytes(b"old")
     seen = {}
 
-    def fake_run(cmd, **kwargs):
+    def fake_run(cmd, on_line, **kwargs):
         seen["cmd"], seen["kwargs"] = cmd, kwargs
         (tmp_path / "a.pdf").write_bytes(b"new")
-        return SimpleNamespace(returncode=0, stdout="변환 완료\n".encode("utf-8"))
+        on_line("변환 완료")
+        return 0, ["변환 완료"]
 
-    result = mcp_server.tool_convert({"path": str(src), "formats": ["pdf", "docx"]}, runner=fake_run)
+    progress = []
+    result = mcp_server.tool_convert({"path": str(src), "formats": ["pdf", "docx"]},
+                                     runner=fake_run, progress=progress.append)
+    assert progress == ["변환 완료"]
     cmd = seen["cmd"]
     assert "--local" in cmd and "--no-overwrite" in cmd
     assert "--kill-hwp" not in cmd and "--allow-running-hwp" not in cmd and "--server" not in cmd
@@ -107,8 +110,8 @@ def test_convert_failure_is_reported_as_error(tmp_path):
     src = tmp_path / "a.hwp"
     src.write_bytes(b"x")
 
-    def fake_run(cmd, **kwargs):
-        return SimpleNamespace(returncode=1, stdout=b"ERROR: HWP is already running.\n")
+    def fake_run(cmd, on_line, **kwargs):
+        return 1, ["ERROR: HWP is already running."]
 
     mcp_server.HANDLERS["hwp2pdf_convert"] = lambda a: mcp_server.tool_convert(a, runner=fake_run)
     try:
@@ -127,3 +130,45 @@ def test_plugin_registers_the_cli_subcommand():
 def test_specs_bundle_the_lazily_imported_server():
     for spec in ("hwp2pdf.spec", "hwp2pdf-macos.spec", "hwp2pdf-linux.spec"):
         assert '"hwp2pdf.mcp_server"' in (ROOT / spec).read_text(encoding="utf-8"), spec
+
+
+def test_progress_is_streamed_and_ping_answers_during_a_call(tmp_path, monkeypatch):
+    """A long tools/call runs on its own thread: progress notifications go out while it
+    runs (when the client sends a progressToken) and ping is not blocked behind it."""
+    import io
+    import threading
+
+    gate = threading.Event()
+
+    def slow_convert(args, progress=None):
+        progress("1/2 a.hwp")
+        assert gate.wait(10)
+        progress("2/2 b.hwp")
+        return {"status": "ok"}
+
+    monkeypatch.setitem(mcp_server.HANDLERS, "hwp2pdf_convert", slow_convert)
+    written = []
+
+    class Out:
+        def write(self, data):
+            written.append(json.loads(data))
+            if written[-1].get("id") == 2:   # ping answered while the call is still waiting
+                gate.set()
+
+        def flush(self):
+            pass
+
+    lines = [
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+         "params": {"name": "hwp2pdf_convert", "arguments": {}, "_meta": {"progressToken": "t"}}},
+        {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+    ]
+    stdin = io.BytesIO("".join(json.dumps(m) + "\n" for m in lines).encode())
+    monkeypatch.setattr(sys, "stdout", sys.stdout)   # serve() reroutes sys.stdout; restore after
+    mcp_server.serve(stdin=stdin, stdout=Out())
+
+    kinds = [m.get("id", m.get("method")) for m in written]
+    assert kinds.index(2) < kinds.index(1)            # ping first, call answer last
+    notes = [m["params"] for m in written if m.get("method") == "notifications/progress"]
+    assert [n["message"] for n in notes] == ["1/2 a.hwp", "2/2 b.hwp"]
+    assert all(n["progressToken"] == "t" for n in notes)

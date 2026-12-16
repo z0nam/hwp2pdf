@@ -17,7 +17,6 @@ this module is for. The shell path (skill -> ``hwp2pdf-cli``) is unchanged.
   remote conversion server is never used.
 """
 
-import contextlib
 import json
 import locale
 import os
@@ -25,9 +24,14 @@ import platform
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
-from hwp2pdf.constants import applicable_output_formats, enabled_extensions, output_path_for
+from hwp2pdf.constants import (
+    applicable_output_formats,
+    enabled_extensions,
+    output_path_for,
+)
 from hwp2pdf.jobs import collect_files
 from hwp2pdf.version import __version__
 
@@ -206,7 +210,20 @@ def tool_list_files(args):
     return {"count": len(plan), "truncated": len(plan) > LIST_LIMIT, "files": files}
 
 
-def tool_convert(args, runner=None):
+def _run_streaming(cmd, on_line, **kwargs):
+    """Run ``cmd``, calling ``on_line`` for each output line as it arrives."""
+    lines = []
+    proc = subprocess.Popen(cmd, **kwargs)
+    for raw in proc.stdout:
+        line = _decode(raw).rstrip("\r\n")
+        if line.strip():
+            lines.append(line)
+            on_line(line)
+    proc.stdout.close()
+    return proc.wait(), lines
+
+
+def tool_convert(args, runner=None, progress=None):
     target = _target(args)
     formats = _formats(args.get("formats"))
     recursive = bool(args.get("recursive"))
@@ -227,17 +244,16 @@ def tool_convert(args, runner=None):
 
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     env.pop("HWP2PDF_SERVER_URL", None)
-    run = runner or subprocess.run
-    proc = run(
+    run = runner or _run_streaming
+    returncode, lines = run(
         cmd,
+        progress or (lambda _line: None),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         env=env,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    text = _decode(proc.stdout or b"")
-    lines = [line for line in text.splitlines() if line.strip()]
     log_csv = next((m.group(1).strip() for m in (re.match(r"Log:\s*(.+)", ln) for ln in lines) if m), "")
 
     outputs, kept = [], []
@@ -250,18 +266,20 @@ def tool_convert(args, runner=None):
             (kept if old is not None and _mtime(out) == old else outputs).append(entry)
 
     result = {
-        "exit_code": proc.returncode,
-        "status": {0: "ok", 2: "partial"}.get(proc.returncode, "failed"),
+        "exit_code": returncode,
+        "status": {0: "ok", 2: "partial"}.get(returncode, "failed"),
         "sources": len(plan),
         "outputs": outputs,
         "kept_existing": kept,
         "log_csv": log_csv,
         "output_tail": lines[-OUTPUT_TAIL:],
     }
-    if proc.returncode not in (0, 2):
+    if returncode not in (0, 2):
         raise ToolError(json.dumps(result, ensure_ascii=False, indent=2))
     return result
 
+
+STREAMING = {"hwp2pdf_convert"}
 
 HANDLERS = {
     "hwp2pdf_convert": tool_convert,
@@ -288,21 +306,40 @@ def _text(payload, is_error=False):
     return out
 
 
-def call_tool(name, arguments):
+def call_tool(name, arguments, progress=None):
     handler = HANDLERS.get(name)
     if handler is None:
         return _text(f"unknown tool: {name}", is_error=True)
     try:
-        # Anything a helper prints must not reach the protocol stream.
-        with contextlib.redirect_stdout(sys.stderr):
-            return _text(handler(arguments or {}))
+        if progress is not None and name in STREAMING:
+            return _text(handler(arguments or {}, progress=progress))
+        return _text(handler(arguments or {}))
     except ToolError as e:
         return _text(str(e), is_error=True)
     except Exception as e:  # noqa: BLE001 -- reported to the client, server keeps running
         return _text(f"{type(e).__name__}: {e}", is_error=True)
 
 
-def handle(msg):
+def _progress_sender(msg, emit):
+    """Line callback that forwards converter output as notifications/progress.
+
+    Sent only when the client asked for progress with ``_meta.progressToken``;
+    each notification also tells such clients the call is still alive.
+    """
+    params = msg.get("params") or {}
+    token = (params.get("_meta") or {}).get("progressToken") if isinstance(params, dict) else None
+    if token is None or emit is None:
+        return None
+    count = [0]
+
+    def send(line):
+        count[0] += 1
+        emit({"jsonrpc": "2.0", "method": "notifications/progress",
+              "params": {"progressToken": token, "progress": count[0], "message": line[:300]}})
+    return send
+
+
+def handle(msg, emit=None):
     """One JSON-RPC message -> response dict, or None for notifications."""
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or "method" not in msg:
         if isinstance(msg, dict) and "id" in msg and ("result" in msg or "error" in msg):
@@ -325,29 +362,54 @@ def handle(msg):
     if method == "tools/list":
         return _result(msg_id, {"tools": TOOLS})
     if method == "tools/call":
-        return _result(msg_id, call_tool(params.get("name"), params.get("arguments")))
+        return _result(msg_id, call_tool(params.get("name"), params.get("arguments"),
+                                         progress=_progress_sender(msg, emit)))
     return _error(msg_id, -32601, f"Method not found: {method}")
 
 
 def serve(stdin=None, stdout=None):
+    """Read requests line by line. ``tools/call`` runs on its own thread, so a long
+    conversion does not hold up ``ping`` or other requests, and its progress
+    notifications go out while it runs."""
     stdin = stdin or sys.stdin.buffer
     stdout = stdout or sys.stdout.buffer
+    # From here on anything printed (by us or a library) goes to stderr; the
+    # protocol stream is written only through ``emit``.
+    sys.stdout = sys.stderr
+    lock = threading.Lock()
+    workers = []
+
+    def emit(reply):
+        line = (json.dumps(reply, ensure_ascii=True) + "\n").encode("ascii")
+        with lock:
+            stdout.write(line)
+            stdout.flush()
+
+    def answer(msg):
+        reply = handle(msg, emit)
+        if reply is not None:
+            emit(reply)
+
     for raw in stdin:
         if not raw.strip():
             continue
         try:
             msg = json.loads(raw.decode("utf-8", errors="replace"))
         except ValueError:
-            reply = _error(None, -32700, "Parse error")
+            emit(_error(None, -32700, "Parse error"))
+            continue
+        if isinstance(msg, list):
+            replies = [r for r in (handle(m, emit) for m in msg) if r is not None]
+            if replies:
+                emit(replies)
+        elif isinstance(msg, dict) and msg.get("method") == "tools/call" and msg.get("id") is not None:
+            worker = threading.Thread(target=answer, args=(msg,), daemon=True)
+            worker.start()
+            workers.append(worker)
         else:
-            if isinstance(msg, list):
-                replies = [r for r in (handle(m) for m in msg) if r is not None]
-                reply = replies or None
-            else:
-                reply = handle(msg)
-        if reply is not None:
-            stdout.write((json.dumps(reply, ensure_ascii=True) + "\n").encode("ascii"))
-            stdout.flush()
+            answer(msg)
+    for worker in workers:  # stdin closed: let running calls finish and answer
+        worker.join()
     return 0
 
 
