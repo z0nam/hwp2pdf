@@ -12,6 +12,9 @@
   빈 릴리스를 최신으로 잡지 않습니다. 문서·테스트만 바뀐 머지는 건너뜁니다.
 
 ### Added
+- **`hwp2pdf-cli mcp`** — 표준 라이브러리만 쓰는 stdio MCP 서버와 플러그인 `.mcp.json`. Claude Desktop
+  Cowork처럼 셸에서 PC의 CLI를 부를 수 없는 곳에서 `hwp2pdf_check`·`hwp2pdf_list_files`·`hwp2pdf_convert`를
+  씁니다. 변환은 자기 자신을 `--local --no-overwrite`로 다시 실행하므로 기존 CLI 동작은 그대로입니다.
 - **CLI `--resave-hwpx`** — `.hwpx` 입력도 한글로 다시 저장해 옆에 `<이름>.resaved.hwpx`로 씁니다.
   원본은 건드리지 않고, 이미 `.resaved.hwpx`인 파일은 다시 저장하지 않으며, 출력 경로가 원본과 같으면
   건너뜁니다. hwp-agent `fit tails`가 한글이 계산한 줄 배치를 이 PC에서 얻으려는 것입니다(z0nam/hwp-agent#72).

@@ -87,6 +87,7 @@ a_cli = Analysis(
         "win32com", "win32com.client",
         "win32gui", "win32con", "win32process",
         "hwp2pdf.backends.remote_http",
+        "hwp2pdf.mcp_server",
         "hwp2pdf.serve",
         "hwp2pdf.server.http_server",
         "hwp2pdf.server.jobs",

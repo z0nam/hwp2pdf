@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "hwp2pdf": {
+      "command": "hwp2pdf-cli",
+      "args": ["mcp"]
+    }
+  }
+}
