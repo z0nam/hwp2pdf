@@ -172,3 +172,31 @@ def test_progress_is_streamed_and_ping_answers_during_a_call(tmp_path, monkeypat
     notes = [m["params"] for m in written if m.get("method") == "notifications/progress"]
     assert [n["message"] for n in notes] == ["1/2 a.hwp", "2/2 b.hwp"]
     assert all(n["progressToken"] == "t" for n in notes)
+
+
+def test_conversions_run_one_at_a_time(tmp_path):
+    import threading
+    import time
+
+    src = tmp_path / "a.hwp"
+    src.write_bytes(b"x")
+    active, peak = [0], [0]
+    guard = threading.Lock()
+
+    def fake_run(cmd, on_line, **kwargs):
+        with guard:
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+        time.sleep(0.05)
+        with guard:
+            active[0] -= 1
+        return 0, []
+
+    threads = [threading.Thread(target=mcp_server.tool_convert,
+                                args=({"path": str(src)},), kwargs={"runner": fake_run})
+               for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert peak[0] == 1

@@ -42,6 +42,11 @@ LIST_LIMIT = 500
 OUTPUT_TAIL = 40
 DEFAULT_JOB_TIMEOUT = 600
 
+# One conversion at a time: concurrent batches would race on the shared staging
+# folder (deterministic temp names) and on the Hangul running-check. Other
+# requests (ping, list, check) are not held up by this.
+CONVERT_LOCK = threading.Lock()
+
 PATH_HINT = (
     "Give a path on this PC (for example C:\\Users\\...\\file.hwp). "
     "Paths inside a Cowork VM (/sessions/..., /mnt/...) are not visible here."
@@ -245,15 +250,16 @@ def tool_convert(args, runner=None, progress=None):
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     env.pop("HWP2PDF_SERVER_URL", None)
     run = runner or _run_streaming
-    returncode, lines = run(
-        cmd,
-        progress or (lambda _line: None),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        env=env,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    with CONVERT_LOCK:
+        returncode, lines = run(
+            cmd,
+            progress or (lambda _line: None),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
     log_csv = next((m.group(1).strip() for m in (re.match(r"Log:\s*(.+)", ln) for ln in lines) if m), "")
 
     outputs, kept = [], []
