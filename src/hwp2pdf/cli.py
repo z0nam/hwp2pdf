@@ -258,6 +258,10 @@ def main(argv=None):
         return serve_main(argv[1:])
     if argv and argv[0] == "find":
         return find_main(argv[1:])
+    if argv and argv[0] == "mcp":
+        from hwp2pdf.mcp_server import main as mcp_main
+
+        return mcp_main(argv[1:])
 
     parser = build_parser()
     args = parser.parse_args(argv)

@@ -12,6 +12,8 @@ description: 한컴오피스(한글)로 HWP/HWPX 파일이나 폴더를 PDF·DOC
 
 명령이 없으면 추측해서 다른 방법을 찾지 말고 "jaix setup을 다시 실행하세요"라고 알린다.
 
+**셸에서 `hwp2pdf-cli`를 쓸 수 있으면 CLI를 쓴다. 셸이 없거나 명령을 못 찾으면(Cowork 등) hwp2pdf MCP 도구**(`hwp2pdf_check`·`hwp2pdf_list_files`·`hwp2pdf_convert`)를 쓴다. MCP 도구는 PC 본체에서 돌므로 경로는 Cowork VM 경로가 아니라 **PC(Windows) 경로**(`C:\Users\...`)로 준다. MCP 변환은 늘 `--local`·기존 결과 보존이 기본이다.
+
 **환경변수 `HWP2PDF_CLI`가 있으면 그 경로를 실행파일로 쓴다.** jaix가 관리하는 최신 사본이다. 관리자가 따로 깐 낡은 hwp2pdf가 PATH에서 먼저 잡힐 수 있어서다. 아래 예의 `hwp2pdf-cli` 자리에 그 경로를 따옴표로 넣는다.
 
 ```

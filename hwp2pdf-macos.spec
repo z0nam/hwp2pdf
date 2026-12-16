@@ -26,6 +26,8 @@ LAZY_IMPORTS = [
     "hwp2pdf.serve",
     "hwp2pdf.server.http_server",
     "hwp2pdf.server.jobs",
+    # The `mcp` subcommand (stdio MCP server for Claude Desktop / Cowork).
+    "hwp2pdf.mcp_server",
 ]
 
 a_gui = Analysis(
