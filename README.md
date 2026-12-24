@@ -316,6 +316,12 @@ export HWP2PDF_TOKEN=<token>
 hwp2pdf ~/Documents/reports --pdf
 ```
 
+### MCP 서버 / MCP Server
+
+`hwp2pdf-cli mcp`는 표준 입출력(stdio) MCP 서버입니다. Claude Desktop의 Cowork처럼 셸이 이 PC 밖에서 도는 환경에서도 플러그인 `.mcp.json`으로 변환을 쓸 수 있게 합니다. 도구는 `hwp2pdf_check`(설치·실행 중인 한글 점검), `hwp2pdf_list_files`(변환 대상 미리보기), `hwp2pdf_convert`(로컬 변환) 세 개이고, 변환은 늘 `--local`, 기존 결과는 보존(`overwrite`를 줄 때만 덮어씀), 실행 중인 한글은 닫지 않습니다.
+
+`hwp2pdf-cli mcp` runs a stdio MCP server for hosts whose shell cannot reach this PC (e.g. Claude Desktop Cowork). Tools: `hwp2pdf_check`, `hwp2pdf_list_files`, `hwp2pdf_convert` (always local, keeps existing outputs unless `overwrite`, never closes a running Hangul).
+
 ### 변환 서버 실행 / Running The Conversion Server
 
 한컴오피스가 설치된 Windows에서:
